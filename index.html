@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SaathiCall</title>
+<style>
+:root{--ink:#14332f;--bg:#f3f6f4;--card:#fff;--teal:#0f766e;--red:#b42318}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--ink);color:#fff;padding:18px}
+main{max-width:720px;margin:auto;padding:14px}
+section{background:var(--card);border-radius:12px;padding:16px;margin-bottom:14px}
+input,select,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #bbc9c5;margin:3px 0}
+button{background:var(--teal);color:#fff;border:0;cursor:pointer}
+button.red{background:var(--red)}
+li{margin:6px 0}
+.alert{color:var(--red);font-weight:600}
+dialog{border:0;border-radius:20px;width:min(92vw,360px);text-align:center;background:var(--ink);color:#fff;padding:22px}
+</style>
+</head>
+<body>
+<header><h1>SaathiCall</h1>Medicine reminder calls for elders (prototype with simulated calls)</header>
+<main>
+<section>
+<h2>Add medicine</h2>
+<form id="form">
+<input id="name" placeholder="Elder's name" required>
+<input id="med" placeholder="Medicine" required>
+<input id="time" type="time" required>
+<select id="lang"><option value="en-IN">English</option><option value="hi-IN">Hindi</option><option value="ta-IN">Tamil</option></select>
+<button>Add</button>
+</form>
+<ul id="meds"></ul>
+</section>
+<section><h2>Caregiver dashboard</h2><p id="rate"></p><ul id="log"></ul><button id="reset" class="red">Clear all data</button></section>
+</main>
+
+<dialog id="call">
+<h2>📞 SaathiCall</h2>
+<p id="say"></p><p id="heard"></p>
+<button id="mic">🎤 Speak reply</button>
+<div>
+<button data-r="Taken">Taken</button>
+<button data-r="Missed">Not taken</button>
+<button data-r="Urgent" class="red">I feel unwell</button>
+<button data-r="No answer" class="red">No answer</button>
+</div>
+</dialog>
+
+<script>
+const $=id=>document.getElementById(id);
+const TEXT={
+ 'en-IN':(n,m)=>`Hello ${n}. Have you taken your ${m}? How are you feeling?`,
+ 'hi-IN':(n,m)=>`नमस्ते ${n}। क्या आपने ${m} दवा ले ली? आप कैसा महसूस कर रहे हैं?`,
+ 'ta-IN':(n,m)=>`வணக்கம் ${n}. ${m} மருந்து எடுத்தீர்களா? எப்படி இருக்கிறீர்கள்?`};
+let data={meds:[],log:[]},current=null,timer,rec;
+try{data=JSON.parse(localStorage.getItem('saathi'))||data}catch(e){}
+const save=()=>{try{localStorage.setItem('saathi',JSON.stringify(data))}catch(e){}render()};
+const today=()=>new Date().toDateString();
+const done=m=>data.log.some(l=>l.id===m.id&&l.day===today());
+
+function item(list,text,cls){const li=document.createElement('li');li.textContent=text;if(cls)li.className=cls;list.append(li);return li}
+function render(){
+ $('meds').innerHTML='';$('log').innerHTML='';
+ data.meds.forEach(m=>{
+  const li=item($('meds'),`${m.time}  ${m.name}: ${m.med} `);
+  const b=document.createElement('button');b.textContent='Call now';b.onclick=()=>startCall(m);li.append(b);
+ });
+ data.log.slice().reverse().forEach(l=>item($('log'),`${l.at}  ${l.name}, ${l.med}: ${l.status}${l.note?' ("'+l.note+'")':''}`,l.status==='Taken'?'':'alert'));
+ const n=data.log.length,t=data.log.filter(l=>l.status==='Taken').length;
+ $('rate').textContent=n?`Confirmed doses: ${t} of ${n} calls (${Math.round(t/n*100)}%). Red entries need family follow-up.`:'No calls yet.';
+}
+
+function startCall(m){
+ if(current)return;
+ if(data.log.some(l=>l.id===m.id&&l.day===today()&&l.status==='Taken'))
+  return alert('This dose is already confirmed today. Do not take it again.');
+ current=m;$('say').textContent=TEXT[m.lang](m.name,m.med);$('heard').textContent='';
+ $('call').showModal();
+ const u=new SpeechSynthesisUtterance($('say').textContent);u.lang=m.lang;
+ speechSynthesis.cancel();speechSynthesis.speak(u);
+ timer=setTimeout(()=>finish('No answer'),60000);
+}
+function finish(status,note=''){
+ if(!current)return;
+ clearTimeout(timer);speechSynthesis.cancel();if(rec)rec.abort();
+ data.log.push({id:current.id,name:current.name,med:current.med,status,note,day:today(),at:new Date().toLocaleString()});
+ current=null;$('call').close();save();
+}
+// Order matters: unwell first, then "no", then "yes"
+function classify(s){
+ const has=r=>r.test(s.toLowerCase());
+ if(has(/pain|dizzy|chest|breath|unwell|not well|not good|faint|fell|दर्द|चक्कर|சரியில்லை|வலி|தலைசுற்ற/))return'Urgent';
+ if(has(/\b(no|not|haven'?t|didn'?t|forgot|later)\b|नहीं|ல்லை/))return'Missed';
+ if(has(/\b(yes|taken|took)\b|हाँ|हां|ले ली|ஆம்|ஆமா|எடுத்தேன்/))return'Taken';
+ return'Needs follow-up';
+}
+$('mic').onclick=()=>{
+ const R=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!R)return $('heard').textContent='Voice input is not supported here. Use the buttons.';
+ speechSynthesis.cancel();rec=new R();rec.lang=current.lang;
+ rec.onresult=e=>{const s=e.results[0][0].transcript;finish(classify(s),s)};
+ rec.onerror=()=>$('heard').textContent='Could not hear you. Try again or use the buttons.';
+ rec.start();$('heard').textContent='Listening…';
+};
+document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>finish(b.dataset.r));
+$('call').oncancel=e=>e.preventDefault();
+$('form').onsubmit=e=>{
+ e.preventDefault();
+ data.meds.push({id:Date.now(),name:$('name').value,med:$('med').value,time:$('time').value,lang:$('lang').value});
+ e.target.reset();save();
+};
+$('reset').onclick=()=>{if(confirm('Delete all medicines and history?')){data={meds:[],log:[]};save()}};
+setInterval(()=>{
+ const now=new Date().toTimeString().slice(0,5);
+ const due=data.meds.find(m=>m.time===now&&!done(m));
+ if(due)startCall(due);
+},5000);
+render();
+</script>
+</body>
+</html>
